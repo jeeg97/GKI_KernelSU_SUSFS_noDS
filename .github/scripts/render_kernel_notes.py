@@ -5,10 +5,10 @@ def parse_managers(raw):
     try: return json.loads(raw) if raw.strip() else []
     except: return []
 root = env("ROOT_FLAVOR","All")
-if root.startswith("All"): root = "All"
+if root.lower().startswith("all"): root = "All"
 feats=[]
 if env("USE_SUSFS","true")=="true": feats.append("SUSFS")
-if env("USE_NOMOUNT","true")=="true": feats.append("NoMount")
+if env("USE_NOMOUNT","true")=="true": feats.append("NoMount (LKM)")
 if env("USE_BBG","true")=="true": feats.append("Baseband Guard")
 if env("USE_DS","true")=="true": feats.append("DroidSpaces-OSS")
 if env("USE_NET","true")=="true": feats.append("Networking")
@@ -33,14 +33,15 @@ lines.append("")
 # the notes whenever a 6.18 build is part of the release, rather than letting
 # an artifact that only passed CI read like the long-established families.
 _kbv = env("KERNEL_BUILD_VERSION", "All")
-if _kbv == "All" or "6.18" in _kbv:
+if _kbv.lower() == "all" or "6.18" in _kbv:
     lines.append("> [!WARNING]")
     lines.append("> **android17-6.18 is experimental and needs testing.** It builds and holds the stock ABI (9,829 symbols compared, 0 differ) and has been boot-verified on the Nothing Phone (2a) (A142) with its stock ROM, but it is the newest GKI branch we ship and the least exercised: SUSFS there is a 6.12 to 6.18 port rather than an upstream branch, DroidSpaces runs without SysV IPC, and root/SUSFS behaviour is not broadly verified; other devices need their own stock module signing certificate. Back up your boot image before flashing and report what breaks: https://github.com/WildKernels/GKI_KernelSU_SUSFS/issues")
     lines.append("")
+lines.append("> [!NOTE]")
+lines.append("> Built-in NoMount is now disabled in the kernel, use NoMount LKM! Module found here: [github.com/maxsteeel/nomount](https://github.com/maxsteeel/nomount)")
+lines.append("")
 lines.append("## Root")
 lines.append("")
-ksun_branch=env("KSUN_BRANCH","dev-susfs")
-ksun_commit=env("KSUN_COMMIT","")
 ksu_commit=env("KSU_COMMIT","")
 bakasu_commit=env("BAKASU_COMMIT","")
 sukisu_ultra_commit=env("SUKISU_ULTRA_COMMIT","")
@@ -147,7 +148,7 @@ lines.append("")
 lines.append("## Features")
 lines.append("")
 _kp_url="https://github.com/WildKernels/kernel_patches/commit/"
-_feat_commit={"NoMount":("https://github.com/maxsteeel/nomount/commit/",nm),"Baseband Guard":(_kp_url,kp),"DroidSpaces-OSS":("https://github.com/ravindu644/Droidspaces-OSS/commit/",ds),"USB Arsenal":("https://github.com/ravindu644/USB-Arsenal/commit/",usba)}
+_feat_commit={"NoMount (LKM)":("https://github.com/maxsteeel/nomount/commit/",nm),"Baseband Guard":(_kp_url,kp),"DroidSpaces-OSS":("https://github.com/ravindu644/Droidspaces-OSS/commit/",ds),"USB Arsenal":("https://github.com/ravindu644/USB-Arsenal/commit/",usba)}
 for f in feats:
     _u,_c=_feat_commit.get(f,("",""))
     if _c and len(_c)==40: lines.append(f"- {f} [`{_c[:7]}`]({_u}{_c})")
@@ -178,6 +179,26 @@ if not _flavors:
     _flavors={"KernelSU-Next":["next"],"KernelSU":["kernelsu"],"BakaSU":["bakasu"],"SukiSU-Ultra":["sukisu-ultra"],"KowSU":["kowsu"],"No Root":[],"All":["next","kernelsu","bakasu"]}.get(root,["next","kernelsu","bakasu"])
 _labels={"next":"KernelSU-Next","kernelsu":"KernelSU","bakasu":"BakaSU","sukisu-ultra":"SukiSU-Ultra","kowsu":"KowSU"}
 _susfs_url="https://gitlab.com/simonpunk/susfs4ksu"
+# KernelSU-Next always builds against the latest branch tip (unlike the
+# pinned flavors), so resolve that in the notes too rather than showing the
+# pin the kernel did not use.
+_susfs_latest_cache = {}
+def latest_susfs_branch(variant):
+    if variant in _susfs_latest_cache:
+        return _susfs_latest_cache[variant]
+    sha = ""
+    try:
+        import subprocess
+        out = subprocess.check_output(
+            ["git", "ls-remote", _susfs_url + ".git", "refs/heads/gki-" + variant],
+            stderr=subprocess.DEVNULL, text=True, timeout=30)
+        parts = out.split()
+        if parts:
+            sha = parts[0]
+    except Exception:
+        pass
+    _susfs_latest_cache[variant] = sha
+    return sha
 # SUSFS owns its own version string: kernel_patches/include/linux/susfs.h carries
 #   #define SUSFS_VERSION "v2.4.0"
 # and upstream bumps it when the feature set moves. Reading it at the resolved SHA
@@ -215,6 +236,8 @@ for v in variants:
         # KowSU never ships SUSFS: render n/a rather than shared pins.
         _sm={} if _fl=="kowsu" else (sus_map_sukisu_ultra if _fl=="sukisu-ultra" else (sus_map_bakasu if _fl=="bakasu" else sus_map))
         sha=_sm.get(v,"")
+        if _fl=="next":
+            sha=latest_susfs_branch(v) or sha
         if sha:
             _ver=susfs_version_of(sha)
             sha_s=f"[`{sha[:7]}`]({_susfs_url}/-/commit/{sha})"
