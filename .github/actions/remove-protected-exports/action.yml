@@ -70,3 +70,24 @@ runs:
             exit 1
           fi
         fi
+
+        # Also strip protected_modules_list if a tree uses the older 6.1-style
+        # Bazel attribute. 6.12+ uses protected_module_names_list above, so this
+        # guards only trees that still carry the older key.
+        if grep -qE '^[[:space:]]*"protected_modules_list"[[:space:]]*:' common/BUILD.bazel; then
+          BEFORE_BUILD_BAZEL_SHA="$(sha256sum common/BUILD.bazel | awk '{print $1}')"
+          perl -pi -e 's/^\s*"protected_modules_list"\s*:\s*"[^"]*",\s*$//;' common/BUILD.bazel
+          AFTER_BUILD_BAZEL_SHA="$(sha256sum common/BUILD.bazel | awk '{print $1}')"
+          if [ "$BEFORE_BUILD_BAZEL_SHA" = "$AFTER_BUILD_BAZEL_SHA" ]; then
+            echo "Error: common/BUILD.bazel was not modified for protected_modules_list"
+            grep -nE '^[[:space:]]*"protected_modules_list"' common/BUILD.bazel || true
+            exit 1
+          fi
+          if grep -qE '^[[:space:]]*"protected_modules_list"[[:space:]]*:' common/BUILD.bazel; then
+            echo "Error: protected_modules_list reference still present in common/BUILD.bazel"
+            grep -nE '^[[:space:]]*"protected_modules_list"' common/BUILD.bazel || true
+            exit 1
+          fi
+        fi
+
+        echo "Remove Protected Exports: protected lists stripped; KMI trim/strict mode left enabled"
